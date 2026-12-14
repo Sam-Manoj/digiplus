@@ -1,0 +1,11 @@
+# Network IQ — Network Operations Monitor (NOM)
+
+A Python 3.12 + Streamlit operations console backed by a bounded-memory, multi-worker CSV processing pipeline for 48-hour, 5-minute mobile-cell KPI data (`2026-12-07 00:00 UTC` to `2026-12-08 23:55 UTC`), including late collector backfill (`kpi_late.csv`).
+
+## Setup & Run (Python 3.12)
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate        # Windows PowerShell: .\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+streamlit run app.py

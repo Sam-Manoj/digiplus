@@ -1,6 +1,7 @@
-"""Reports page: executive summaries and CSV/Excel exports from processed data."""
+"""Reports page: executive summaries and JSON/CSV/Excel exports from processed data."""
 
 import io
+import json
 import pandas as pd
 import streamlit as st
 
@@ -25,7 +26,7 @@ def render_reports(bundle: AnalysisBundle) -> None:
     st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
 
     st.subheader("Downloadable Operational Reports")
-    d1, d2, d3 = st.columns(3)
+    d1, d2, d3, d4 = st.columns(4)
 
     inc_export = bundle.site_incidents.copy()
     if not inc_export.empty:
@@ -38,7 +39,31 @@ def render_reports(bundle: AnalysisBundle) -> None:
         for col in ("start_utc", "end_utc"):
             sleep_export[col] = sleep_export[col].astype(str)
 
+    json_payload = {
+        "handover_ref": "NOC-5249",
+        "answers": bundle.answers,
+        "pipeline_stats": {
+            "input_rows": s.input_rows,
+            "duplicate_rows": s.duplicate_rows,
+            "finalized_rows": s.finalized_rows,
+            "late_beyond_watermark_rows": s.late_beyond_watermark_rows,
+            "workers": s.num_workers,
+            "elapsed_seconds": s.elapsed_seconds,
+            "rows_per_second": s.rows_per_second,
+        },
+        "site_incidents": inc_export.to_dict(orient="records"),
+        "sleeping_candidates": sleep_export.to_dict(orient="records"),
+    }
+
     with d1:
+        st.download_button(
+            "Download JSON Summary",
+            data=json.dumps(json_payload, indent=2).encode("utf-8"),
+            file_name="network_iq_summary.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+    with d2:
         st.download_button(
             "Download Site Incidents (CSV)",
             data=inc_export.to_csv(index=False).encode("utf-8"),
@@ -46,7 +71,7 @@ def render_reports(bundle: AnalysisBundle) -> None:
             mime="text/csv",
             use_container_width=True,
         )
-    with d2:
+    with d3:
         st.download_button(
             "Download Sleeping Candidates (CSV)",
             data=sleep_export.to_csv(index=False).encode("utf-8"),
@@ -54,7 +79,7 @@ def render_reports(bundle: AnalysisBundle) -> None:
             mime="text/csv",
             use_container_width=True,
         )
-    with d3:
+    with d4:
         try:
             buf = io.BytesIO()
             with pd.ExcelWriter(buf, engine="openpyxl") as writer:

@@ -11,6 +11,7 @@ from src.config import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_WORKERS,
     KPI_CSV_PATH,
+    KPI_LATE_CSV_PATH,
     MAINTENANCE_CSV_PATH,
 )
 from src.detection.incidents import (
@@ -49,6 +50,7 @@ def run_full_analysis(
     df, p_stats = run_ingestion_pipeline(
         kpi_path=KPI_CSV_PATH,
         cells_path=CELLS_CSV_PATH,
+        kpi_late_path=KPI_LATE_CSV_PATH,
         chunk_size=chunk_size,
         num_workers=num_workers,
     )
@@ -67,6 +69,7 @@ def run_full_analysis(
     candidate_ids = ",".join(sleeping["cell_id"].tolist()) if not sleeping.empty else ""
 
     answers = {
+        "handover_ref": "NOC-5249",
         "A1": str(p_stats.finalized_rows),
         "A2": f"{total_gb:.3f}",
         "A3": str(unplanned_count),
