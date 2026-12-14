@@ -1,24 +1,42 @@
-"""Cell Monitoring page: 480-cell interactive grid, filters, table, and cell detail panel."""
+"""Cell Monitoring page: 480-cell interactive grid, quick jumps, filters, and cell detail."""
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
 from src.services.analysis import AnalysisBundle
-from src.ui.theme import PALETTE, render_kpi_card, status_badge, style_plotly
+from src.ui.theme import get_palette, render_kpi_card, status_badge, style_plotly
 
 
 def render_cell_grid(bundle: AnalysisBundle, df_view: pd.DataFrame) -> None:
+    p = get_palette()
     cells_df = bundle.cells_df.sort_values(["cluster", "site_id", "cell_id"]).reset_index(drop=True)
     if df_view.empty or cells_df.empty:
         st.warning("No cell or KPI data available for this window.")
         return
 
     timestamps = sorted(df_view["ts_utc"].unique())
+    if "grid_ts" not in st.session_state or st.session_state["grid_ts"] not in timestamps:
+        st.session_state["grid_ts"] = timestamps[-1]
+
+    # Quick-jump buttons
+    q1, q2, q3 = st.columns(3)
+    if q1.button("Jump to Peak Outage", use_container_width=True):
+        down_counts = df_view.loc[df_view["avail_state"] == "down"].groupby("ts_utc").size()
+        if not down_counts.empty:
+            st.session_state["grid_ts"] = down_counts.idxmax()
+    if q2.button("Jump to Day-2 Sleeping Window", use_container_width=True):
+        if not bundle.sleeping_candidates.empty:
+            mid = bundle.sleeping_candidates["start_utc"].max()
+            closest = min(timestamps, key=lambda t: abs((t - mid).total_seconds()))
+            st.session_state["grid_ts"] = closest
+    if q3.button("Jump to Latest Interval", use_container_width=True):
+        st.session_state["grid_ts"] = timestamps[-1]
+
     selected_ts = st.select_slider(
         "Inspect 5-Minute Interval (UTC)",
         options=timestamps,
-        value=timestamps[-1],
+        key="grid_ts",
         format_func=lambda t: t.strftime("%Y-%m-%d %H:%M UTC"),
     )
 
@@ -46,34 +64,31 @@ def render_cell_grid(bundle: AnalysisBundle, df_view: pd.DataFrame) -> None:
     )
     merged.loc[(merged["status"] == "healthy") & (merged["cell_id"].isin(suspicious_cells)), "status"] = "warning"
 
-    # Counts across all 480 cells
     cnt = merged["status"].value_counts().to_dict()
     k1, k2, k3, k4 = st.columns(4)
     with k1:
-        render_kpi_card("Monitored Cells", f"{len(merged)}", "Total inventory", "▦", PALETTE["accent_secondary"])
+        render_kpi_card("Monitored Cells", f"{len(merged)}", "Total inventory", "▦", p["accent_secondary"])
     with k2:
-        render_kpi_card("Healthy Cells", f"{cnt.get('healthy', 0)}", "Available & active", "●", PALETTE["success"])
+        render_kpi_card("Healthy Cells", f"{cnt.get('healthy', 0)}", "Available & active", "●", p["success"])
     with k3:
-        render_kpi_card("Degraded / Sleeping", f"{cnt.get('warning', 0)}", "Suspicious zero traffic", "◐", PALETTE["warning"])
+        render_kpi_card("Degraded / Sleeping", f"{cnt.get('warning', 0)}", "Suspicious zero traffic", "◐", p["warning"])
     with k4:
-        render_kpi_card("Critical / Missing", f"{cnt.get('critical', 0)} / {cnt.get('missing', 0)}", "Down / Missing interval", "▲", PALETTE["critical"])
+        render_kpi_card("Critical / Missing", f"{cnt.get('critical', 0)} / {cnt.get('missing', 0)}", "Down / Missing interval", "▲", p["critical"])
 
     st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
 
-    # Apply filters for grid + table
     filtered = merged.loc[merged["cluster"].isin(sel_clusters) & merged["status"].isin(sel_statuses)].copy()
     if search_q.strip():
         filtered = filtered.loc[filtered["cell_id"].str.contains(search_q.strip(), case=False, na=False)]
 
     badges = (
-        status_badge(f"Healthy: {cnt.get('healthy', 0)}", PALETTE["success"])
-        + status_badge(f"Warning: {cnt.get('warning', 0)}", PALETTE["warning"])
-        + status_badge(f"Critical: {cnt.get('critical', 0)}", PALETTE["critical"])
-        + status_badge(f"Missing: {cnt.get('missing', 0)}", PALETTE["neutral"])
+        status_badge(f"Healthy: {cnt.get('healthy', 0)}", p["success"])
+        + status_badge(f"Warning: {cnt.get('warning', 0)}", p["warning"])
+        + status_badge(f"Critical: {cnt.get('critical', 0)}", p["critical"])
+        + status_badge(f"Missing: {cnt.get('missing', 0)}", p["neutral"])
     )
-    st.markdown(badges + " <span style='font-size:12px;color:#94A3B8;'>Schematic grid (cells.csv has no lat/lon coordinates)</span>", unsafe_allow_html=True)
+    st.markdown(badges + f" <span style='font-size:12px;color:{p['text_secondary']};'>Schematic grid (cells.csv has no lat/lon coordinates)</span>", unsafe_allow_html=True)
 
-    # Render schematic grid on all 480 cells (dimmed/filtered cleanly if subset)
     grid_df = filtered.reset_index(drop=True)
     if not grid_df.empty:
         cols_per_row = 24
@@ -83,10 +98,10 @@ def render_cell_grid(bundle: AnalysisBundle, df_view: pd.DataFrame) -> None:
         grid_df["code"] = grid_df["status"].map(code_map)
 
         colorscale = [
-            [0.00, PALETTE["success"]], [0.25, PALETTE["success"]],
-            [0.25, PALETTE["warning"]], [0.50, PALETTE["warning"]],
-            [0.50, PALETTE["critical"]], [0.75, PALETTE["critical"]],
-            [0.75, PALETTE["neutral"]], [1.00, PALETTE["neutral"]],
+            [0.00, p["success"]], [0.25, p["success"]],
+            [0.25, p["warning"]], [0.50, p["warning"]],
+            [0.50, p["critical"]], [0.75, p["critical"]],
+            [0.75, p["neutral"]], [1.00, p["neutral"]],
         ]
         hover = [
             f"Cell: {r['cell_id']}<br>Site: {r['site_id']} ({r['cluster']})<br>Status: {r['status']}<br>"
@@ -103,10 +118,10 @@ def render_cell_grid(bundle: AnalysisBundle, df_view: pd.DataFrame) -> None:
             )
         )
         fig.update_layout(
-            title=f"Cell Grid Snapshot — {selected_ts.strftime('%Y-%m-%d %H:%M UTC')}",
+            title=dict(text=f"Cell Grid Snapshot — {selected_ts.strftime('%Y-%m-%d %H:%M UTC')}", font=dict(color=p["text_primary"])),
             paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(255,255,255,0.02)",
-            font=dict(color=PALETTE["text_primary"]),
+            plot_bgcolor=p["plot_bg"],
+            font=dict(color=p["text_primary"]),
             xaxis=dict(showticklabels=False, showgrid=False, zeroline=False),
             yaxis=dict(showticklabels=False, showgrid=False, zeroline=False),
             height=460,
@@ -124,9 +139,7 @@ def render_cell_grid(bundle: AnalysisBundle, df_view: pd.DataFrame) -> None:
         sel_cell = st.selectbox("Inspect Individual Cell History", filtered["cell_id"].tolist())
         hist = df_view.loc[df_view["cell_id"] == sel_cell].sort_values("ts_utc")
         fig_cell = go.Figure()
-        fig_cell.add_trace(go.Scatter(x=hist["ts_utc"], y=hist["dl_bytes_volume"] / 1e6, name="Traffic (MB)", line=dict(color=PALETTE["accent_secondary"], width=2)))
-        fig_cell.add_trace(go.Scatter(x=hist["ts_utc"], y=hist["prb_norm_pct"], name="PRB (%)", yaxis="y2", line=dict(color=PALETTE["accent_primary"], dash="dot")))
-        fig_cell.update_layout(
-            yaxis2=dict(title="PRB (%)", overlaying="y", side="right", showgrid=False),
-        )
+        fig_cell.add_trace(go.Scatter(x=hist["ts_utc"], y=hist["dl_bytes_volume"] / 1e6, name="Traffic (MB)", line=dict(color=p["accent_secondary"], width=2)))
+        fig_cell.add_trace(go.Scatter(x=hist["ts_utc"], y=hist["prb_norm_pct"], name="PRB (%)", yaxis="y2", line=dict(color=p["accent_primary"], dash="dot")))
+        fig_cell.update_layout(yaxis2=dict(title="PRB (%)", overlaying="y", side="right", showgrid=False))
         st.plotly_chart(style_plotly(fig_cell, f"{sel_cell} — Traffic & PRB History", "Traffic (MB / 5m)"), use_container_width=True)

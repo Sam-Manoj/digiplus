@@ -1,4 +1,4 @@
-"""Orchestrates bounded-chunk KPI ingestion, worker partitioning, and cell metadata join."""
+"""Orchestrates bounded-chunk KPI ingestion (including late backfill), partitioning, and metadata join."""
 
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -8,7 +8,13 @@ import time
 
 import pandas as pd
 
-from src.config import CELLS_CSV_PATH, DEFAULT_CHUNK_SIZE, DEFAULT_WORKERS, KPI_CSV_PATH
+from src.config import (
+    CELLS_CSV_PATH,
+    DEFAULT_CHUNK_SIZE,
+    DEFAULT_WORKERS,
+    KPI_CSV_PATH,
+    KPI_LATE_CSV_PATH,
+)
 from src.pipeline.partition import get_partition_id
 from src.pipeline.reader import iter_kpi_chunks, load_cells
 from src.pipeline.worker import PartitionResult, process_partition_file
@@ -32,52 +38,55 @@ class PipelineStats:
 def run_ingestion_pipeline(
     kpi_path: Path = KPI_CSV_PATH,
     cells_path: Path = CELLS_CSV_PATH,
+    kpi_late_path: Path | None = KPI_LATE_CSV_PATH,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     num_workers: int = DEFAULT_WORKERS,
 ) -> tuple[pd.DataFrame, PipelineStats]:
     """
-    1. Stream kpi_5min.csv in bounded chunks.
+    1. Stream kpi_5min.csv (and kpi_late.csv if present) in bounded chunks.
     2. Partition valid rows deterministically by cell_id into temporary partition CSVs.
     3. Process partitions in parallel via ProcessPoolExecutor (R1 dedup + R2 watermark).
     4. Join cells.csv metadata and return clean DataFrame + diagnostics.
     """
     start_time = time.perf_counter()
-
     cells_df = load_cells(cells_path)
 
     total_input = 0
     total_valid = 0
     total_invalid = 0
 
+    kpi_sources = [kpi_path]
+    if kpi_late_path is not None and kpi_late_path.exists():
+        kpi_sources.append(kpi_late_path)
+
     with tempfile.TemporaryDirectory(prefix="nom_partitions_") as tmp_dir:
         tmp_path = Path(tmp_dir)
         partition_paths = {p: tmp_path / f"part_{p}.csv" for p in range(num_workers)}
         header_written = {p: False for p in range(num_workers)}
 
-        # Step 1 & 2: Bounded-chunk read + deterministic partitioning
-        for valid_chunk, chunk_stats in iter_kpi_chunks(kpi_path, chunk_size=chunk_size):
-            total_input += chunk_stats.input_rows
-            total_valid += chunk_stats.valid_rows
-            total_invalid += chunk_stats.invalid_rows
+        for source_path in kpi_sources:
+            for valid_chunk, chunk_stats in iter_kpi_chunks(source_path, chunk_size=chunk_size):
+                total_input += chunk_stats.input_rows
+                total_valid += chunk_stats.valid_rows
+                total_invalid += chunk_stats.invalid_rows
 
-            if valid_chunk.empty:
-                continue
+                if valid_chunk.empty:
+                    continue
 
-            valid_chunk["partition_id"] = valid_chunk["cell_id"].map(
-                lambda cid: get_partition_id(cid, num_workers)
-            )
-
-            for p_id, part_df in valid_chunk.groupby("partition_id", sort=False):
-                out_df = part_df.drop(columns=["partition_id"])
-                out_df.to_csv(
-                    partition_paths[int(p_id)],
-                    mode="a",
-                    header=not header_written[int(p_id)],
-                    index=False,
+                valid_chunk["partition_id"] = valid_chunk["cell_id"].map(
+                    lambda cid: get_partition_id(cid, num_workers)
                 )
-                header_written[int(p_id)] = True
 
-        # Step 3: Parallel worker execution
+                for p_id, part_df in valid_chunk.groupby("partition_id", sort=False):
+                    out_df = part_df.drop(columns=["partition_id"])
+                    out_df.to_csv(
+                        partition_paths[int(p_id)],
+                        mode="a",
+                        header=not header_written[int(p_id)],
+                        index=False,
+                    )
+                    header_written[int(p_id)] = True
+
         tasks = [
             (p_id, str(partition_paths[p_id]), chunk_size)
             for p_id in range(num_workers)
@@ -92,7 +101,6 @@ def run_ingestion_pipeline(
             with ProcessPoolExecutor(max_workers=num_workers) as executor:
                 results = list(executor.map(process_partition_file, tasks))
 
-    # Combine deterministic partition outputs
     non_empty_dfs = [r.df for r in results if not r.df.empty]
     if non_empty_dfs:
         clean_df = pd.concat(non_empty_dfs, ignore_index=True)
@@ -104,7 +112,6 @@ def run_ingestion_pipeline(
     total_finalized = len(clean_df)
     total_late_beyond = sum(r.late_beyond_watermark_rows for r in results)
 
-    # Step 4: Left-join cell inventory metadata
     unmatched_cells = 0
     if not clean_df.empty:
         clean_df = clean_df.merge(

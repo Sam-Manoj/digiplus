@@ -24,6 +24,8 @@ class WatermarkDeduplicator:
     """
     Applies R1 (keep greatest ingest_seq per (cell_id, ts_utc)) and R2
     (hold intervals >= max_event_time - 2h until watermark advances or EOF).
+    Also reconciles >2h late backfill rows (e.g. kpi_late.csv) against
+    already-finalized keys via R1 so gaps are filled and readings updated.
     """
 
     def __init__(self, lateness_hours: int = LATE_ARRIVAL_HOURS) -> None:
@@ -31,6 +33,7 @@ class WatermarkDeduplicator:
         self.max_event_time: pd.Timestamp | None = None
         self.buffer: dict[tuple[str, pd.Timestamp], dict[str, Any]] = {}
         self.finalized: list[dict[str, Any]] = []
+        self.finalized_index: dict[tuple[str, pd.Timestamp], int] = {}
         self.input_rows = 0
         self.duplicate_rows = 0
         self.late_beyond_watermark_rows = 0
@@ -53,6 +56,15 @@ class WatermarkDeduplicator:
         if wm is not None and ts_utc < wm:
             self.late_beyond_watermark_rows += 1
 
+        # 1. Reconcile against already-finalized keys (late backfill > 2h)
+        fin_idx = self.finalized_index.get(key)
+        if fin_idx is not None:
+            self.duplicate_rows += 1
+            if int(row["ingest_seq"]) > int(self.finalized[fin_idx]["ingest_seq"]):
+                self.finalized[fin_idx] = row
+            return
+
+        # 2. Deduplicate inside the active watermark buffer
         existing = self.buffer.get(key)
         if existing is None:
             self.buffer[key] = row
@@ -68,12 +80,17 @@ class WatermarkDeduplicator:
             return
         ready_keys = [k for k in self.buffer if k[1] < wm]
         for k in ready_keys:
+            idx = len(self.finalized)
             self.finalized.append(self.buffer.pop(k))
+            self.finalized_index[k] = idx
 
     def flush_all(self) -> pd.DataFrame:
         """Flush remaining buffered intervals at end-of-file."""
         if self.buffer:
-            self.finalized.extend(self.buffer.values())
+            for k, row in self.buffer.items():
+                idx = len(self.finalized)
+                self.finalized.append(row)
+                self.finalized_index[k] = idx
             self.buffer.clear()
 
         if not self.finalized:

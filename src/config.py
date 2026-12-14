@@ -7,14 +7,16 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 
 KPI_CSV_PATH = DATA_DIR / "kpi_5min.csv"
+KPI_LATE_CSV_PATH = DATA_DIR / "kpi_late.csv"
 CELLS_CSV_PATH = DATA_DIR / "cells.csv"
 MAINTENANCE_CSV_PATH = DATA_DIR / "maintenance.csv"
 
-# Pipeline defaults
+# Pipeline & detection defaults
 DEFAULT_CHUNK_SIZE = 25_000
 DEFAULT_WORKERS = 4
 LATE_ARRIVAL_HOURS = 2
 INTERVAL_MINUTES = 5
+MIN_INCIDENT_INTERVALS = 3
 DECIMAL_GB_DIVISOR = 1_000_000_000
 
 # Timezones

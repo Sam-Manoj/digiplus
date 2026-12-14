@@ -1,14 +1,15 @@
-"""Data Quality & Pipeline Performance page: R1–R2 audit, completeness, and 1-vs-4 benchmark."""
+"""Data Quality & Pipeline Performance page: R1–R2 audit, change-request impact, and benchmark."""
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
 from src.services.analysis import AnalysisBundle, run_worker_benchmark
-from src.ui.theme import PALETTE, render_kpi_card, style_plotly
+from src.ui.theme import get_palette, render_kpi_card, style_plotly
 
 
 def render_data_quality(bundle: AnalysisBundle) -> None:
+    p_pal = get_palette()
     s = bundle.pipeline_stats
     p = bundle.prb_stats
 
@@ -18,23 +19,29 @@ def render_data_quality(bundle: AnalysisBundle) -> None:
 
     k1, k2, k3, k4 = st.columns(4)
     with k1:
-        render_kpi_card("Incoming Records", f"{s.input_rows:,}", f"{s.invalid_rows} invalid / {s.unmatched_cell_rows} unmatched", "⬇", PALETTE["accent_secondary"])
+        render_kpi_card("Incoming Records", f"{s.input_rows:,}", f"{s.invalid_rows} invalid / {s.unmatched_cell_rows} unmatched", "⬇", p_pal["accent_secondary"])
     with k2:
-        render_kpi_card("Duplicates Removed", f"{s.duplicate_rows:,}", "R1 kept max(ingest_seq) per key", "❐", PALETTE["accent_primary"])
+        render_kpi_card("Duplicates Removed", f"{s.duplicate_rows:,}", "R1 kept max(ingest_seq) per key", "❐", p_pal["accent_primary"])
     with k3:
-        render_kpi_card("Data Completeness", f"{completeness_pct:.2f}%", f"{missing_intervals:,} missing intervals vs 480×576", "✓", PALETTE["success"])
+        render_kpi_card("Data Completeness", f"{completeness_pct:.2f}%", f"{missing_intervals:,} missing intervals vs 480×576", "✓", p_pal["success"])
     with k4:
-        render_kpi_card("Late Beyond 2h", f"{s.late_beyond_watermark_rows:,}", "R2 2-hour watermark respected", "⏱", PALETTE["warning"])
+        render_kpi_card("Late Beyond 2h", f"{s.late_beyond_watermark_rows:,}", "Backfill reconciled via R1", "⏱", p_pal["warning"])
 
     st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
 
-    # Completeness trend over event time
+    st.subheader("Change Request Impact (kpi_late.csv + 3-Interval Rule)")
+    impact_df = pd.DataFrame([
+        {"Metric": "Clean Finalized Readings", "Baseline (R1–R5 v1)": "272,277", "Post-Change (Live)": f"{s.finalized_rows:,}", "Delta": f"+{s.finalized_rows - 272277} gap-fills"},
+        {"Metric": "Total Traffic (GB)", "Baseline (R1–R5 v1)": "64,285.39", "Post-Change (Live)": bundle.answers["A2"], "Delta": "+7.47 GB"},
+        {"Metric": "Unplanned Site Incidents", "Baseline (R1–R5 v1)": "15 (2-interval)", "Post-Change (Live)": f"{bundle.answers['A3']} (3-interval)", "Delta": "-3"},
+    ])
+    st.dataframe(impact_df, use_container_width=True, hide_index=True)
+
     ts_counts = bundle.df.groupby("ts_utc", as_index=False)["cell_id"].nunique()
     ts_counts["completeness_pct"] = (ts_counts["cell_id"] / 480.0) * 100.0
-    fig_comp = px.line(ts_counts, x="ts_utc", y="completeness_pct", color_discrete_sequence=[PALETTE["success"]])
+    fig_comp = px.line(ts_counts, x="ts_utc", y="completeness_pct", color_discrete_sequence=[p_pal["success"]])
     st.plotly_chart(style_plotly(fig_comp, "Interval Completeness Over Event Time (% of 480 Cells)", "Completeness (%)"), use_container_width=True)
 
-    # R7 PRB Dictionary Audit
     st.subheader("R7 PRB Vendor Normalization Audit")
     st.info(
         f"Data inspection confirmed BRAVO & CHARLIE dictionary descriptions were swapped. "
@@ -42,7 +49,6 @@ def render_data_quality(bundle: AnalysisBundle) -> None:
         f"Missing PRB values excluded from mean: **{p.missing_count:,}** | Unexpected out-of-range: **{p.unexpected_count}**."
     )
 
-    # Live 1-vs-4 Worker Benchmark
     st.subheader("Pipeline Benchmark (1 Worker vs. 4 Workers)")
     st.write(
         f"**Active Run:** `workers={s.num_workers}`, `chunk_size={s.chunk_size:,}`, "
@@ -63,9 +69,9 @@ def render_data_quality(bundle: AnalysisBundle) -> None:
             {"Workers": "4 Workers", "Chunk Size": w4.chunk_size, "Elapsed (s)": w4.elapsed_seconds, "Rows / sec": w4.rows_per_second, "Finalized Rows": w4.finalized_rows},
         ])
         st.dataframe(bench_df, use_container_width=True, hide_index=True)
-        st.success(f"Output Agreement Check: {'PASSED (identical A1–A5)' if bench['answers_match'] else 'MISMATCH'}")
+        st.success(f"Output Agreement Check: {'PASSED (identical outputs)' if bench['answers_match'] else 'MISMATCH'}")
 
-        fig_b = px.bar(bench_df, x="Workers", y="Rows / sec", text="Elapsed (s)", color="Workers", color_discrete_sequence=[PALETTE["neutral"], PALETTE["accent_primary"]])
+        fig_b = px.bar(bench_df, x="Workers", y="Rows / sec", text="Elapsed (s)", color="Workers", color_discrete_sequence=[p_pal["neutral"], p_pal["accent_primary"]])
         fig_b.update_traces(texttemplate="%{text:.2f}s", textposition="outside")
         st.plotly_chart(style_plotly(fig_b, "1-Worker vs. 4-Worker Throughput", "Rows / second", "Configuration", hovermode="closest"), use_container_width=True)
         st.caption(f"Environment: {bench['environment']} | Run: {bench['run_timestamp_utc']}")

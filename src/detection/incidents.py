@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pandas as pd
 
-from src.config import INTERVAL_MINUTES
+from src.config import INTERVAL_MINUTES, MIN_INCIDENT_INTERVALS
 
 
 def classify_availability(df: pd.DataFrame) -> pd.DataFrame:
@@ -20,10 +20,14 @@ def classify_availability(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def detect_cell_incidents(df: pd.DataFrame) -> pd.DataFrame:
+def detect_cell_incidents(
+    df: pd.DataFrame,
+    min_consecutive_intervals: int = MIN_INCIDENT_INTERVALS,
+) -> pd.DataFrame:
     """
-    R5 (cell level): At least two consecutive 5-minute observed down intervals
-    for the same cell form an incident. A missing interval breaks the streak.
+    R5 (cell level): At least min_consecutive_intervals (default 3) consecutive
+    5-minute observed down intervals for the same cell form an incident.
+    A missing interval breaks the streak.
     Interval convention: [start_utc, end_utc) where end_utc = last_ts + 5 min.
     """
     columns = [
@@ -53,11 +57,11 @@ def detect_cell_incidents(df: pd.DataFrame) -> pd.DataFrame:
             if row["ts_utc"] - streak[-1]["ts_utc"] == expected_step:
                 streak.append(row)
             else:
-                if len(streak) >= 2:
+                if len(streak) >= min_consecutive_intervals:
                     incidents.append(_build_cell_incident(cell_id, streak, expected_step))
                 streak = [row]
 
-        if len(streak) >= 2:
+        if len(streak) >= min_consecutive_intervals:
             incidents.append(_build_cell_incident(cell_id, streak, expected_step))
 
     if not incidents:

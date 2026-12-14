@@ -8,10 +8,11 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src.services.analysis import AnalysisBundle
-from src.ui.theme import PALETTE, render_kpi_card, style_plotly
+from src.ui.theme import get_palette, render_kpi_card, style_plotly
 
 
 def render_incidents(bundle: AnalysisBundle, df_view: pd.DataFrame, site_inc_view: pd.DataFrame) -> None:
+    p = get_palette()
     site_inc = site_inc_view.copy()
     cell_inc = bundle.cell_incidents
     sleeping = bundle.sleeping_candidates
@@ -23,13 +24,13 @@ def render_incidents(bundle: AnalysisBundle, df_view: pd.DataFrame, site_inc_vie
 
     k1, k2, k3, k4 = st.columns(4)
     with k1:
-        render_kpi_card("Site Incidents", f"{total_site}", "Merged overlapping outages (R5)", "⚡", PALETTE["accent_primary"])
+        render_kpi_card("Site Incidents", f"{total_site}", "Merged overlapping outages (R5)", "⚡", p["accent_primary"])
     with k2:
-        render_kpi_card("Critical (Unplanned)", f"{critical_cnt}", "Outside maintenance windows (R6)", "▲", PALETTE["critical"])
+        render_kpi_card("Critical (Unplanned)", f"{critical_cnt}", "Outside maintenance windows (R6)", "▲", p["critical"])
     with k3:
-        render_kpi_card("Warning (Sleeping)", f"{warning_cnt}", "Sustained zero-traffic candidates", "◐", PALETTE["warning"])
+        render_kpi_card("Warning (Sleeping)", f"{warning_cnt}", "Sustained zero-traffic candidates", "◐", p["warning"])
     with k4:
-        render_kpi_card("Planned Maintenance", f"{planned_cnt}", "Fully inside approved IST windows", "✓", PALETTE["success"])
+        render_kpi_card("Planned Maintenance", f"{planned_cnt}", "Fully inside approved IST windows", "✓", p["success"])
 
     st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
 
@@ -59,7 +60,7 @@ def render_incidents(bundle: AnalysisBundle, df_view: pd.DataFrame, site_inc_vie
                 tl["site_label"] = tl["incident_id"] + " · " + tl["site_id"]
                 fig_tl = px.timeline(
                     tl, x_start="start_utc", x_end="end_utc", y="site_label", color="severity",
-                    color_discrete_map={"Critical": PALETTE["critical"], "Planned": PALETTE["accent_primary"]},
+                    color_discrete_map={"Critical": p["critical"], "Planned": p["accent_primary"]},
                     hover_data=["duration_minutes", "cells", "maintenance_ticket"],
                 )
                 fig_tl.update_yaxes(autorange="reversed")
@@ -70,10 +71,25 @@ def render_incidents(bundle: AnalysisBundle, df_view: pd.DataFrame, site_inc_vie
                     use_container_width=True, hide_index=True,
                 )
 
-                st.subheader("Incident Root-Cause & Counter Evidence")
+                st.subheader("Incident Root-Cause & Before/After Traffic")
                 idx = st.selectbox("Select incident", range(len(filtered)), format_func=lambda i: f"{filtered.iloc[i]['incident_id']} — {filtered.iloc[i]['site_id']} ({filtered.iloc[i]['severity']})")
                 sel = filtered.iloc[idx]
                 st.write(f"**Maintenance Check:** {sel['maintenance_evidence']}")
+
+                # Before vs After Site Traffic Chart (2h before -> 2h after)
+                w_start = sel["start_utc"] - timedelta(hours=2)
+                w_end = sel["end_utc"] + timedelta(hours=2)
+                site_tr = (
+                    bundle.df.loc[(bundle.df["site_id"] == sel["site_id"]) & (bundle.df["ts_utc"] >= w_start) & (bundle.df["ts_utc"] <= w_end)]
+                    .groupby("ts_utc", as_index=False)["dl_bytes_volume"]
+                    .sum()
+                )
+                if not site_tr.empty:
+                    fig_ba = go.Figure()
+                    fig_ba.add_trace(go.Scatter(x=site_tr["ts_utc"], y=site_tr["dl_bytes_volume"] / 1e6, name=f"Site {sel['site_id']} Traffic", line=dict(color=p["accent_secondary"], width=2.2)))
+                    shade_color = "rgba(239, 68, 68, 0.16)" if sel["classification"] == "unplanned" else "rgba(139, 92, 246, 0.16)"
+                    fig_ba.add_vrect(x0=sel["start_utc"], x1=sel["end_utc"], fillcolor=shade_color, layer="below", line_width=0, annotation_text="Incident Window", annotation_position="top left")
+                    st.plotly_chart(style_plotly(fig_ba, f"{sel['incident_id']} ({sel['site_id']}) — Before vs. After Traffic", "Site Traffic (MB / 5m)"), use_container_width=True)
 
                 contrib = cell_inc.loc[
                     (cell_inc["site_id"] == sel["site_id"])
@@ -109,8 +125,8 @@ def render_incidents(bundle: AnalysisBundle, df_view: pd.DataFrame, site_inc_vie
             peer_agg = peers.groupby("ts_utc", as_index=False)["dl_bytes_volume"].mean()
 
             fig = go.Figure()
-            fig.add_trace(go.Scatter(x=day2["ts_utc"], y=day2["dl_bytes_volume"] / 1e6, name="Day 2 (Observed)", line=dict(color=PALETTE["warning"], width=2.4)))
-            fig.add_trace(go.Scatter(x=day1["ts_shifted"], y=day1["dl_bytes_volume"] / 1e6, name="Day 1 Baseline (+24h)", line=dict(color=PALETTE["accent_secondary"], dash="dot")))
-            fig.add_trace(go.Scatter(x=peer_agg["ts_utc"], y=peer_agg["dl_bytes_volume"] / 1e6, name=f"Site {site_id} Peer Mean", line=dict(color=PALETTE["success"], dash="dash")))
+            fig.add_trace(go.Scatter(x=day2["ts_utc"], y=day2["dl_bytes_volume"] / 1e6, name="Day 2 (Observed)", line=dict(color=p["warning"], width=2.4)))
+            fig.add_trace(go.Scatter(x=day1["ts_shifted"], y=day1["dl_bytes_volume"] / 1e6, name="Day 1 Baseline (+24h)", line=dict(color=p["accent_secondary"], dash="dot")))
+            fig.add_trace(go.Scatter(x=peer_agg["ts_utc"], y=peer_agg["dl_bytes_volume"] / 1e6, name=f"Site {site_id} Peer Mean", line=dict(color=p["success"], dash="dash")))
             fig.add_vrect(x0=cand_row["start_utc"], x1=cand_row["end_utc"], fillcolor="rgba(245, 158, 11, 0.14)", layer="below", line_width=0)
             st.plotly_chart(style_plotly(fig, f"{sel_cell} — Day 2 vs. Day 1 & Peer Baseline", "Traffic (MB / 5m)"), use_container_width=True)

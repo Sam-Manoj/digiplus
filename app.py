@@ -41,10 +41,11 @@ def main() -> None:
         layout="wide",
         initial_sidebar_state="expanded",
     )
-    apply_glass_theme()
 
     if "nav_page" not in st.session_state:
         st.session_state["nav_page"] = "Overview"
+    if "theme_mode" not in st.session_state:
+        st.session_state["theme_mode"] = "Dark"
 
     with st.sidebar:
         st.markdown(
@@ -55,6 +56,13 @@ def main() -> None:
             </div>
             """,
             unsafe_allow_html=True,
+        )
+
+        st.session_state["theme_mode"] = st.radio(
+            "Appearance",
+            ["Dark", "Light"],
+            index=0 if st.session_state["theme_mode"] == "Dark" else 1,
+            horizontal=True,
         )
 
         st.markdown('<div class="niq-nav-section">Monitoring</div>', unsafe_allow_html=True)
@@ -73,6 +81,8 @@ def main() -> None:
         if st.button("▤  Reports", key="nav_Reports", use_container_width=True, type="primary" if st.session_state["nav_page"] == "Reports" else "secondary"):
             st.session_state["nav_page"] = "Reports"
             st.rerun()
+
+    apply_glass_theme()
 
     try:
         bundle = get_analysis_bundle(DEFAULT_CHUNK_SIZE, DEFAULT_WORKERS)
@@ -107,7 +117,7 @@ def main() -> None:
         "Cell Monitoring": "Interactive 480-cell schematic grid and per-cell performance diagnostics",
         "Incident Detection": "Site outage detection (R4–R6) and sleeping-cell candidate evidence",
         "Data Quality": "Bounded-chunk ingestion audit, R1–R2 watermark metrics, and worker benchmarks",
-        "Reports": "Operational summaries and downloadable CSV/Excel deliverables",
+        "Reports": "Operational summaries and downloadable JSON/CSV/Excel deliverables",
     }
     render_page_header(page, subtitles[page], f"{t_min} → {t_max}", bundle.generated_at_utc)
 
