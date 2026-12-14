@@ -8,3 +8,6 @@ venv/
 *.sqlite3
 .DS_Store
 .streamlit/secrets.toml
+
+# Exclude input CSV datasets from Git
+data/*.csv
