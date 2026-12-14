@@ -62,3 +62,8 @@ def render_traffic_analytics(bundle: AnalysisBundle, df_view: pd.DataFrame) -> N
         .sort_values("traffic_gb", ascending=False)
     )
     st.dataframe(cell_agg, use_container_width=True, hide_index=True)
+
+def render(bundle: AnalysisBundle, palette: dict[str, str] | None = None) -> None:
+    """Standard page entry point used by app.py."""
+    _ = palette
+    render_traffic_analytics(bundle, bundle.df)

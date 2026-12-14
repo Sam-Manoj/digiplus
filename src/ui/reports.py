@@ -83,3 +83,8 @@ def render_reports(bundle: AnalysisBundle) -> None:
             mime="text/csv",
             use_container_width=True,
         )
+
+def render(bundle: AnalysisBundle, palette: dict[str, str] | None = None) -> None:
+    """Standard page entry point used by app.py."""
+    _ = palette
+    render_reports(bundle)

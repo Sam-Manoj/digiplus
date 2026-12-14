@@ -130,3 +130,8 @@ def render_incidents(bundle: AnalysisBundle, df_view: pd.DataFrame, site_inc_vie
             fig.add_trace(go.Scatter(x=peer_agg["ts_utc"], y=peer_agg["dl_bytes_volume"] / 1e6, name=f"Site {site_id} Peer Mean", line=dict(color=p["success"], dash="dash")))
             fig.add_vrect(x0=cand_row["start_utc"], x1=cand_row["end_utc"], fillcolor="rgba(245, 158, 11, 0.14)", layer="below", line_width=0)
             st.plotly_chart(style_plotly(fig, f"{sel_cell} — Day 2 vs. Day 1 & Peer Baseline", "Traffic (MB / 5m)"), use_container_width=True)
+
+def render(bundle: AnalysisBundle, palette: dict[str, str] | None = None) -> None:
+    """Standard page entry point used by app.py."""
+    _ = palette
+    render_incidents(bundle, bundle.df, bundle.site_incidents)

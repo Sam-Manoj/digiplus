@@ -62,3 +62,8 @@ def render_sleeping(bundle: AnalysisBundle) -> None:
     )
 
     st.plotly_chart(style_plotly(fig, f"{selected_cell} — Day 2 vs. Day 1 Baseline & Site Peers", "Traffic (MB / 5 min)"), use_container_width=True)
+
+def render(bundle: AnalysisBundle, palette: dict[str, str] | None = None) -> None:
+    """Standard page entry point for optional Sleeping Cells page routing."""
+    _ = palette
+    render_sleeping(bundle)

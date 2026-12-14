@@ -117,3 +117,8 @@ def render_overview(bundle: AnalysisBundle, df_view: pd.DataFrame, site_inc_view
 
     with st.expander("Challenge Answers (Computed Live from Pipeline)", expanded=False):
         st.json(bundle.answers)
+
+def render(bundle: AnalysisBundle, palette: dict[str, str] | None = None) -> None:
+    """Standard page entry point used by app.py."""
+    _ = palette
+    render_overview(bundle, bundle.df, bundle.site_incidents)

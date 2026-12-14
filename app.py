@@ -1,138 +1,155 @@
-"""Streamlit entrypoint for Network IQ — Network Intelligence Platform."""
+"""Streamlit entrypoint for Network IQ / Network Operations Monitor."""
 
-import pandas as pd
+from __future__ import annotations
+
 import streamlit as st
 
 from src.config import DEFAULT_CHUNK_SIZE, DEFAULT_WORKERS
 from src.services.analysis import run_full_analysis
-from src.ui.cell_grid import render_cell_grid
-from src.ui.data_quality import render_data_quality
-from src.ui.incidents import render_incidents
-from src.ui.overview import render_overview
-from src.ui.reports import render_reports
-from src.ui.theme import apply_glass_theme, render_page_header
-from src.ui.traffic_analytics import render_traffic_analytics
+from src.ui import (
+    cell_grid,
+    data_quality,
+    incidents,
+    overview,
+    reports,
+    traffic_analytics,
+)
+from src.ui.theme import inject_theme_css, render_dot_loader
+
+NAV_ITEMS: list[tuple[str, str]] = [
+    ("overview", "Overview"),
+    ("traffic", "Traffic Analytics"),
+    ("cells", "Cell Activity Grid"),
+    ("incidents", "Incidents & Sleeping"),
+    ("quality", "Data Quality & Pipeline"),
+    ("reports", "Reports & Exports"),
+]
 
 
-@st.cache_data(show_spinner="Running bounded-chunk multi-worker pipeline...")
-def get_analysis_bundle(chunk_size: int, num_workers: int):
-    return run_full_analysis(chunk_size=chunk_size, num_workers=num_workers)
-
-
-def _filter_by_window(bundle, window_choice: str):
-    df = bundle.df
-    inc = bundle.site_incidents
-    if window_choice == "Day 1 (2026-12-07 UTC)":
-        cutoff = pd.Timestamp("2026-12-08 00:00:00+00:00")
-        df_v = df.loc[df["ts_utc"] < cutoff]
-        inc_v = inc.loc[inc["start_utc"] < cutoff] if not inc.empty else inc
-    elif window_choice == "Day 2 (2026-12-08 UTC)":
-        cutoff = pd.Timestamp("2026-12-08 00:00:00+00:00")
-        df_v = df.loc[df["ts_utc"] >= cutoff]
-        inc_v = inc.loc[inc["end_utc"] > cutoff] if not inc.empty else inc
-    else:
-        df_v, inc_v = df, inc
-    return df_v, inc_v
+@st.cache_data(show_spinner=False)
+def _cached_analysis(
+    include_late: bool,
+    min_incident_intervals: int,
+    workers: int,
+    chunk_size: int,
+) -> dict:
+    """Cache full pipeline results per configuration."""
+    return run_full_analysis(
+        include_late=include_late,
+        min_incident_intervals=min_incident_intervals,
+        workers=workers,
+        chunk_size=chunk_size,
+    )
 
 
 def main() -> None:
     st.set_page_config(
-        page_title="Network IQ — Network Intelligence Platform",
+        page_title="Network IQ · NOC Monitor",
+        page_icon="📡",
         layout="wide",
         initial_sidebar_state="expanded",
     )
 
-    if "nav_page" not in st.session_state:
-        st.session_state["nav_page"] = "Overview"
+    # Session state defaults
     if "theme_mode" not in st.session_state:
-        st.session_state["theme_mode"] = "Dark"
+        st.session_state.theme_mode = "dark"
+    if "active_page" not in st.session_state:
+        st.session_state.active_page = "overview"
 
+    # Sidebar controls
     with st.sidebar:
         st.markdown(
             """
-            <div class="niq-brand">
-                <div class="niq-brand-title">◈ Network IQ</div>
-                <div class="niq-brand-sub">Network Intelligence Platform</div>
+            <div class="niq-sidebar-brand-wrap">
+                <div class="niq-sidebar-brand">
+                    <span class="niq-sidebar-dot"></span>
+                    <span>Network IQ</span>
+                </div>
+                <div class="niq-sidebar-sub">NOC-5249 · 480 Cells · 48h Window</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-        st.session_state["theme_mode"] = st.radio(
-            "Appearance",
-            ["Dark", "Light"],
-            index=0 if st.session_state["theme_mode"] == "Dark" else 1,
+        st.markdown('<div class="niq-nav-section-label">Workspace</div>', unsafe_allow_html=True)
+        for key, label in NAV_ITEMS:
+            is_active = st.session_state.active_page == key
+            if st.button(
+                label,
+                key=f"nav_{key}",
+                type="primary" if is_active else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state.active_page = key
+                st.rerun()
+
+        st.markdown('<div class="niq-nav-section-label">Pipeline & View</div>', unsafe_allow_html=True)
+
+        apply_change_request = st.toggle(
+            "Change Request (kpi_late + R5=3)",
+            value=True,
+            help="Include >2h late backfill (kpi_late.csv) and 3-interval R5 threshold.",
+        )
+        workers = st.radio(
+            "Worker Processes",
+            options=[1, 4],
+            index=1 if DEFAULT_WORKERS == 4 else 0,
             horizontal=True,
         )
+        light_mode = st.toggle(
+            "Light Mode",
+            value=(st.session_state.theme_mode == "light"),
+        )
+        st.session_state.theme_mode = "light" if light_mode else "dark"
 
-        st.markdown('<div class="niq-nav-section">Monitoring</div>', unsafe_allow_html=True)
-        for label, key in [("⊞  Overview", "Overview"), ("⇅  Traffic Analytics", "Traffic Analytics"), ("▦  Cell Monitoring", "Cell Monitoring")]:
-            if st.button(label, key=f"nav_{key}", use_container_width=True, type="primary" if st.session_state["nav_page"] == key else "secondary"):
-                st.session_state["nav_page"] = key
-                st.rerun()
+    # Inject active theme CSS (fonts, sidebar pills, dot loader, fade-in)
+    palette = inject_theme_css(st.session_state.theme_mode)
 
-        st.markdown('<div class="niq-nav-section">Analysis</div>', unsafe_allow_html=True)
-        for label, key in [("⚡  Incident Detection", "Incident Detection"), ("✓  Data Quality", "Data Quality")]:
-            if st.button(label, key=f"nav_{key}", use_container_width=True, type="primary" if st.session_state["nav_page"] == key else "secondary"):
-                st.session_state["nav_page"] = key
-                st.rerun()
+    min_intervals = 3 if apply_change_request else 2
+    mode_label = (
+        "Post-Change (kpi_late.csv · R5 >= 3)"
+        if apply_change_request
+        else "Baseline (kpi_5min.csv · R5 >= 2)"
+    )
 
-        st.markdown('<div class="niq-nav-section">Management</div>', unsafe_allow_html=True)
-        if st.button("▤  Reports", key="nav_Reports", use_container_width=True, type="primary" if st.session_state["nav_page"] == "Reports" else "secondary"):
-            st.session_state["nav_page"] = "Reports"
-            st.rerun()
-
-    apply_glass_theme()
+    # Show 4-dot preloader while pipeline runs or fetches cache
+    loader_slot = st.empty()
+    loader_slot.markdown(
+        render_dot_loader(
+            title="Running Network IQ Telemetry Pipeline...",
+            subtitle=f"{mode_label} · {workers} worker(s) · chunk={DEFAULT_CHUNK_SIZE:,}",
+        ),
+        unsafe_allow_html=True,
+    )
 
     try:
-        bundle = get_analysis_bundle(DEFAULT_CHUNK_SIZE, DEFAULT_WORKERS)
-    except FileNotFoundError as exc:
-        st.error(f"Missing required input file: {exc}")
-        st.stop()
-    except Exception as exc:
-        st.error(f"Pipeline error: {exc}")
-        st.stop()
-
-    with st.sidebar:
-        st.divider()
-        window_choice = st.selectbox(
-            "Time Window",
-            ["48 Hours (All)", "Day 1 (2026-12-07 UTC)", "Day 2 (2026-12-08 UTC)"],
-            key="global_window",
+        analysis = _cached_analysis(
+            include_late=apply_change_request,
+            min_incident_intervals=min_intervals,
+            workers=workers,
+            chunk_size=DEFAULT_CHUNK_SIZE,
         )
-        if st.button("↻ Refresh Pipeline", use_container_width=True):
-            st.cache_data.clear()
-            st.toast("Cache cleared. Recomputing...", icon="🔄")
-            st.rerun()
-        st.caption(f"Status: **Active** · 480 Cells · {bundle.pipeline_stats.num_workers} Workers")
+    finally:
+        # Clear loader so output fades in cleanly
+        loader_slot.empty()
 
-    df_view, inc_view = _filter_by_window(bundle, window_choice)
-    t_min = df_view["ts_utc"].min().strftime("%Y-%m-%d %H:%M UTC") if not df_view.empty else "N/A"
-    t_max = df_view["ts_utc"].max().strftime("%Y-%m-%d %H:%M UTC") if not df_view.empty else "N/A"
-
-    page = st.session_state["nav_page"]
-    subtitles = {
-        "Overview": "Real-time network health, traffic volume, and site incident summary",
-        "Traffic Analytics": "Downlink throughput, cluster load, and vendor-normalized PRB utilization",
-        "Cell Monitoring": "Interactive 480-cell schematic grid and per-cell performance diagnostics",
-        "Incident Detection": "Site outage detection (R4–R6) and sleeping-cell candidate evidence",
-        "Data Quality": "Bounded-chunk ingestion audit, R1–R2 watermark metrics, and worker benchmarks",
-        "Reports": "Operational summaries and downloadable JSON/CSV/Excel deliverables",
-    }
-    render_page_header(page, subtitles[page], f"{t_min} → {t_max}", bundle.generated_at_utc)
-
-    if page == "Overview":
-        render_overview(bundle, df_view, inc_view)
-    elif page == "Traffic Analytics":
-        render_traffic_analytics(bundle, df_view)
-    elif page == "Cell Monitoring":
-        render_cell_grid(bundle, df_view)
-    elif page == "Incident Detection":
-        render_incidents(bundle, df_view, inc_view)
-    elif page == "Data Quality":
-        render_data_quality(bundle)
-    elif page == "Reports":
-        render_reports(bundle)
+    # Route to selected page inside a fade-in container
+    page = st.session_state.active_page
+    with st.container():
+        st.markdown('<div class="niq-fade-in">', unsafe_allow_html=True)
+        if page == "overview":
+            overview.render(analysis, palette)
+        elif page == "traffic":
+            traffic_analytics.render(analysis, palette)
+        elif page == "cells":
+            cell_grid.render(analysis, palette)
+        elif page == "incidents":
+            incidents.render(analysis, palette)
+        elif page == "quality":
+            data_quality.render(analysis, palette)
+        elif page == "reports":
+            reports.render(analysis, palette)
+        st.markdown("</div>", unsafe_allow_html=True)
 
 
 if __name__ == "__main__":

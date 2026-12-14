@@ -57,3 +57,8 @@ def render_performance(bundle: AnalysisBundle) -> None:
             use_container_width=True,
         )
         st.caption(f"Environment: {bench['environment']} | Run: {bench['run_timestamp_utc']}")
+
+def render(bundle: AnalysisBundle, palette: dict[str, str] | None = None) -> None:
+    """Standard page entry point for optional Performance page routing."""
+    _ = palette
+    render_performance(bundle)

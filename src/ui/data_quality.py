@@ -75,3 +75,8 @@ def render_data_quality(bundle: AnalysisBundle) -> None:
         fig_b.update_traces(texttemplate="%{text:.2f}s", textposition="outside")
         st.plotly_chart(style_plotly(fig_b, "1-Worker vs. 4-Worker Throughput", "Rows / second", "Configuration", hovermode="closest"), use_container_width=True)
         st.caption(f"Environment: {bench['environment']} | Run: {bench['run_timestamp_utc']}")
+
+def render(bundle: AnalysisBundle, palette: dict[str, str] | None = None) -> None:
+    """Standard page entry point used by app.py."""
+    _ = palette
+    render_data_quality(bundle)

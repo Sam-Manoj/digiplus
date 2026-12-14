@@ -143,3 +143,8 @@ def render_cell_grid(bundle: AnalysisBundle, df_view: pd.DataFrame) -> None:
         fig_cell.add_trace(go.Scatter(x=hist["ts_utc"], y=hist["prb_norm_pct"], name="PRB (%)", yaxis="y2", line=dict(color=p["accent_primary"], dash="dot")))
         fig_cell.update_layout(yaxis2=dict(title="PRB (%)", overlaying="y", side="right", showgrid=False))
         st.plotly_chart(style_plotly(fig_cell, f"{sel_cell} — Traffic & PRB History", "Traffic (MB / 5m)"), use_container_width=True)
+
+def render(bundle: AnalysisBundle, palette: dict[str, str] | None = None) -> None:
+    """Standard page entry point used by app.py."""
+    _ = palette
+    render_cell_grid(bundle, bundle.df)
